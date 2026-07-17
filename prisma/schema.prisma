@@ -1,0 +1,282 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// -----------------------------------------------------------------------------
+// ENUMS
+// -----------------------------------------------------------------------------
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum TripStatus {
+  PLANNING
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum TripVisibility {
+  PRIVATE
+  SHARED
+  PUBLIC
+}
+
+enum CollaboratorRole {
+  VIEWER
+  EDITOR
+  ADMIN
+}
+
+enum ActivityStatus {
+  PENDING
+  BOOKED
+  CANCELLED
+  COMPLETED
+}
+
+enum ExpenseCategory {
+  FLIGHT
+  LODGING
+  FOOD
+  TRANSPORT
+  ACTIVITY
+  OTHER
+}
+
+enum FavoriteType {
+  DESTINATION
+  TRIP
+  ACTIVITY
+}
+
+enum AILogType {
+  ITINERARY_GENERATION
+  RECOMMENDATION
+  GENERAL_CHAT
+}
+
+// -----------------------------------------------------------------------------
+// MODELS
+// -----------------------------------------------------------------------------
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  name          String?
+  avatarUrl     String?
+  authId        String?   @unique // Auth provider ID (Clerk/Auth.js)
+  role          Role      @default(USER)
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  preferences   Preference?
+  ownedTrips    Trip[]            @relation("TripOwner")
+  collaborations TripCollaborator[]
+  favorites     Favorite[]
+  aiLogs        AILog[]
+  notifications Notification[]
+}
+
+model Preference {
+  id                    String   @id @default(uuid())
+  userId                String   @unique
+  currency              String   @default("USD")
+  language              String   @default("es")
+  theme                 String   @default("system")
+  emailNotifications    Boolean  @default(true)
+  pushNotifications     Boolean  @default(true)
+  defaultTravelStyle    String?  // e.g., "adventure", "luxury", "budget"
+
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  // Relations
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Trip {
+  id            String         @id @default(uuid())
+  ownerId       String
+  title         String
+  description   String?
+  startDate     DateTime?
+  endDate       DateTime?
+  status        TripStatus     @default(PLANNING)
+  visibility    TripVisibility @default(PRIVATE)
+  coverImageUrl String?
+
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  // Relations
+  owner         User               @relation("TripOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  collaborators TripCollaborator[]
+  itineraries   Itinerary[]
+  destinations  TripDestination[]
+  budget        Budget?            // One-to-one
+  aiLogs        AILog[]
+}
+
+model TripCollaborator {
+  tripId        String
+  userId        String
+  role          CollaboratorRole @default(VIEWER)
+  joinedAt      DateTime         @default(now())
+
+  // Relations
+  trip          Trip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  user          User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([tripId, userId])
+}
+
+model Destination {
+  id            String   @id @default(uuid())
+  name          String
+  country       String
+  city          String?
+  latitude      Float?
+  longitude     Float?
+  placeId       String?  @unique // e.g., Google Places ID
+  description   String?
+
+  createdAt     DateTime @default(now())
+  
+  // Relations
+  trips         TripDestination[]
+  activities    Activity[]
+}
+
+model TripDestination {
+  id            String      @id @default(uuid())
+  tripId        String
+  destinationId String
+  order         Int         @default(0)
+  arrivalDate   DateTime?
+  departureDate DateTime?
+
+  // Relations
+  trip          Trip        @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  destination   Destination @relation(fields: [destinationId], references: [id], onDelete: Restrict)
+
+  @@unique([tripId, destinationId])
+}
+
+model Itinerary {
+  id          String     @id @default(uuid())
+  tripId      String
+  date        DateTime
+  notes       String?
+
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  // Relations
+  trip        Trip       @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  activities  Activity[]
+
+  @@unique([tripId, date])
+}
+
+model Activity {
+  id            String         @id @default(uuid())
+  itineraryId   String
+  destinationId String?
+  title         String
+  description   String?
+  startTime     DateTime?
+  endTime       DateTime?
+  cost          Float          @default(0.0)
+  status        ActivityStatus @default(PENDING)
+  isAiGenerated Boolean        @default(false)
+  
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  // Relations
+  itinerary     Itinerary    @relation(fields: [itineraryId], references: [id], onDelete: Cascade)
+  destination   Destination? @relation(fields: [destinationId], references: [id], onDelete: SetNull)
+}
+
+model Budget {
+  id            String    @id @default(uuid())
+  tripId        String    @unique
+  totalAmount   Float     @default(0.0)
+  currency      String    @default("USD")
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  trip          Trip      @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  expenses      Expense[]
+}
+
+model Expense {
+  id            String          @id @default(uuid())
+  budgetId      String
+  amount        Float
+  category      ExpenseCategory @default(OTHER)
+  description   String?
+  date          DateTime        @default(now())
+
+  createdAt     DateTime        @default(now())
+
+  // Relations
+  budget        Budget          @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+}
+
+model Favorite {
+  id            String       @id @default(uuid())
+  userId        String
+  type          FavoriteType
+  referenceId   String       // Could point to a Destination, Trip, etc.
+
+  createdAt     DateTime     @default(now())
+
+  // Relations
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type, referenceId])
+}
+
+model AILog {
+  id            String     @id @default(uuid())
+  userId        String
+  tripId        String?
+  type          AILogType
+  prompt        String     @db.Text
+  response      String     @db.Text
+  tokensUsed    Int?
+  
+  createdAt     DateTime   @default(now())
+
+  // Relations
+  user          User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trip          Trip?      @relation(fields: [tripId], references: [id], onDelete: SetNull)
+}
+
+model Notification {
+  id            String   @id @default(uuid())
+  userId        String
+  type          String
+  message       String
+  isRead        Boolean  @default(false)
+  data          Json?    // Flexible payload for frontend
+
+  createdAt     DateTime @default(now())
+
+  // Relations
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
